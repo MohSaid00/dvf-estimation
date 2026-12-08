@@ -1,0 +1,16 @@
+data/
+models/
+reports/
+__pycache__/
+*.pyc
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+dbt/target/
+dbt/logs/
+logs/
+.user.yml
+infra/.terraform/
+*.tfstate*
+*.tfvars

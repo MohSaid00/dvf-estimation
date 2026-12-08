@@ -1,0 +1,29 @@
+name: Pipeline sur données réelles
+on:
+  workflow_dispatch:        # bouton « Run workflow »
+  schedule:
+    - cron: "0 6 15 5,11 *" # DVF paraît en avril et en octobre
+permissions:
+  contents: read
+jobs:
+  pipeline:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_USER: dvf, POSTGRES_PASSWORD: dvf, POSTGRES_DB: dvf}
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U dvf" --health-interval 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.13", cache: pip}
+      - run: pip install -r requirements.txt
+      - run: make reel
+      - run: cat reports/qualite.md >> "$GITHUB_STEP_SUMMARY"
+      - run: |
+          { echo '```json'; cat reports/metriques.json; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rapports
+          path: reports/
