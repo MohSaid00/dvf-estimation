@@ -1,6 +1,6 @@
-data/
-models/
-reports/
+/data/
+/models/
+/reports/
 __pycache__/
 *.pyc
 .venv/

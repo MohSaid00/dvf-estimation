@@ -1,7 +1,9 @@
 # Estimation immobilière à partir de DVF
 
-Des fichiers bruts de [Demandes de valeurs foncières géolocalisées](https://www.data.gouv.fr/datasets/demandes-de-valeurs-foncieres-geolocalisees)
-(Licence Ouverte 2.0) jusqu'à une API d'estimation du prix d'un logement.
+Pipeline de données complet : des fichiers bruts de
+[Demandes de valeurs foncières géolocalisées](https://www.data.gouv.fr/datasets/demandes-de-valeurs-foncieres-geolocalisees)
+(Licence Ouverte 2.0) jusqu'à une API qui estime le prix d'un logement.
+Testé sur la Haute-Garonne (31), ventes de 2022 à 2025.
 
 ```mermaid
 flowchart LR
@@ -12,54 +14,99 @@ flowchart LR
 
 ## Le problème intéressant
 
-`valeur_fonciere` est le prix de **toute** la vente, répété sur chaque ligne
-(logement, dépendance, parcelle). La sommer ligne par ligne surestime les montants.
-`int_mutations.sql` ramène les données à une ligne par vente et note pourquoi
+`valeur_fonciere` est le prix de **toute** la vente, répété sur chaque ligne (logement,
+dépendance, parcelle). Sommer les prix ligne par ligne compte plusieurs fois la même vente :
+sur ce jeu de données, **la somme naïve est 7,6 fois trop grande** (224 Md€ au lieu de 29,5 Md€).
+`dbt/models/marts/int_mutations.sql` ramène les données à une ligne par vente et note pourquoi
 chaque vente écartée l'est.
+
+| Sur 120 593 ventes | Nombre |
+|---|---|
+| Conservées (un logement, un prix, une surface) | 75 595 |
+| Aucun logement (terrains, locaux) | 25 145 |
+| Pas une vente simple (vente sur plan, etc.) | 14 641 |
+| Plusieurs logements pour un seul prix | 2 880 |
+| Autres motifs (local professionnel, prix aberrant, valeur absente…) | 2 332 |
 
 ## Résultats
 
-> À remplir avec le workflow « Pipeline sur données réelles ».
+Apprentissage sur 2022-2024, évaluation sur **2025** (environ 19 000 ventes jamais vues).
 
-| Sur la dernière année | Médiane par commune (baseline) | Modèle |
-|---|---|---|
-| Erreur médiane (%) | à mesurer | à mesurer |
-| Estimations à moins de 20 % (%) | à mesurer | à mesurer |
-| Erreur absolue moyenne (€/m²) | à mesurer | à mesurer |
+| Modèle | Erreur médiane | Estimations à moins de 20 % | Erreur absolue moyenne |
+|---|---|---|---|
+| Médiane par commune et type de bien (baseline) | 17,3 % | 55,6 % | 698 €/m² |
+| Gradient boosting, colonnes de base | 12,8 % | 68,8 % | 519 €/m² |
+| + code postal, lots, annexes, prix des ventes voisines | **12,1 %** | **70,3 %** | **499 €/m²** |
 
-Surestimation de la somme naïve : à mesurer.
+Chaque famille de colonnes a été ajoutée seule (`python -m pipeline.experiences`) :
+
+| Colonnes ajoutées | Erreur médiane |
+|---|---|
+| code postal | 12,77 % |
+| lots (nombre, surface Carrez) | 12,72 % |
+| annexes (nombre de dépendances) | 12,68 % |
+| prix médian des 20 ventes voisines | 12,32 % |
+| toutes | 12,13 % |
+
+Le gain par rapport à la base est modeste : DVF ne contient ni l'état du bien, ni l'étage,
+ni le diagnostic énergétique. Six réglages du modèle ont été comparés sur 2024
+(`python -m pipeline.reglages`) : écart d'au plus 0,5 point, et aucun effet sur 2025.
 
 ## Lancer
 
-Python 3.13, Docker avec Compose, `make`.
+Python 3.13 et Docker (avec Compose).
 
-```bash
-python3 -m venv .venv && source .venv/bin/activate
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1          # Linux/macOS : source .venv/bin/activate
 pip install -r requirements-dev.txt
-make db      # PostgreSQL local
-make demo    # données fictives, sans internet
-make test
-make reel    # vraies données (département 31, 2022 à 2025)
-make api     # puis http://localhost:8000/docs
+docker compose up -d --wait db
+python -m pipeline.extract            # télécharge 2022 à 2025
+python -m pipeline.load               # charge dans PostgreSQL (rejouable sans doublons)
+dbt build --project-dir dbt --profiles-dir dbt
+python -m pipeline.report             # reports/qualite.md
+python -m pipeline.train              # reports/metriques.json et models/modele.joblib
+uvicorn pipeline.api:app
 ```
 
-Autre département : `DVF_DEPARTEMENT=33 make reel`.
+Sous Linux ou macOS, `make reel` enchaîne ces étapes ; `make demo` les joue sur des données
+**fictives**, sans internet. Autre département : `DVF_DEPARTEMENT=33`.
+
+## L'API
+
+Documentation interactive sur http://localhost:8000/docs.
+
+```json
+POST /estimation
+{"code_commune": "31555", "type_logement": "Appartement", "surface_bati": 60,
+ "pieces": 3, "longitude": 1.4437, "latitude": 43.6045}
+```
+
+Réponse (centre de Toulouse) : `prix_m2` 3 515, `prix_estime` 211 000 €. Sans position, le bien
+est placé au centre des ventes de la commune et la réponse l'indique. Une position à plus de
+30 km de la commune est refusée.
 
 ## Choix techniques
 
 - **Chargement idempotent et atomique** : empreinte SHA-256 par fichier, une transaction.
 - **Brut en texte, typage dans dbt** : le chargement ne transforme rien.
-- **Tests** : unicité, valeurs admises, table non vide, test unitaire SQL du dédoublonnage.
+- **Tests** : unicité, valeurs admises, table non vide, test unitaire SQL du dédoublonnage,
+  tests Python (S3 simulé, chargement, API, absence de fuite dans les voisins).
 - **Découpage temporel** : évaluation sur l'année la plus récente, jamais mélangée au passé.
-- **Baseline** : le modèle n'a d'intérêt que s'il bat la médiane par commune.
+- **Pas de fuite de données** : médianes et voisins calculés sur l'apprentissage seul ; pour une
+  vente de l'apprentissage, sa propre ligne est retirée de ses voisines.
+- **Réglages choisis sans regarder l'année de test.**
 - **Local ou cloud** : seules les variables `DVF_RAW_URI` et `PG*` changent.
-- **Pas d'Airflow** : une tâche semestrielle et linéaire tient dans GitHub Actions.
+- **CI GitHub Actions** : tests et démo sur données fictives ; un second workflow lance le
+  pipeline sur les vraies données à la demande.
 
 ## Limites
 
-- DVF ne dit rien de l'état du bien, de l'étage ou du diagnostic énergétique.
-- L'Alsace-Moselle et Mayotte ne sont pas couvertes.
+- Erreur médiane de 12 % : sans état du bien ni étage, on ne peut pas faire beaucoup mieux.
+- Sans position, l'API place le bien au centre des ventes de la commune, ce qui biaise
+  les grandes communes.
+- L'Alsace-Moselle et Mayotte ne sont pas couvertes par DVF.
 - Deux logements identiques sans numéro de lot dans une même vente sont fusionnés.
-- Les seuils d'aberration (voir `dbt_project.yml`) s'appliquent aussi à l'année de test.
-- L'API estime à la date du jour : les arbres ne prolongent pas une tendance de prix.
-- L'API situe le bien au centre des ventes de sa commune.
+- Les seuils d'aberration (`dbt/dbt_project.yml`) s'appliquent aussi à l'année de test.
+- Le dossier `infra/` (Terraform : bucket S3, droits, base RDS, alerte de budget) est écrit
+  mais **pas encore appliqué** sur un compte AWS.

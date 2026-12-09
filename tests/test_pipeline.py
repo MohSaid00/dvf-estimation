@@ -2,6 +2,7 @@
 import gzip
 
 import boto3
+import numpy as np
 import pandas as pd
 import psycopg
 import pytest
@@ -55,6 +56,13 @@ def test_api():
     assert reponse.status_code == 200 and reponse.json()["prix_estime"] > 0
     assert client.post("/estimation", json={**bien, "code_commune": "99999"}).status_code == 404
     assert client.post("/estimation", json={**bien, "surface_bati": 1}).status_code == 422
+    # Position fournie : acceptée si proche de la commune, refusée sinon
+    proche = {**bien, "longitude": 1.4, "latitude": 43.6}
+    reponse = client.post("/estimation", json=proche)
+    assert reponse.status_code == 200 and reponse.json()["position"] == "fournie"
+    loin = {**bien, "longitude": 2.35, "latitude": 48.85}
+    assert client.post("/estimation", json=loin).status_code == 422
+    assert client.post("/estimation", json={**bien, "longitude": 1.4}).status_code == 422
     api.app.dependency_overrides.clear()
 
 
@@ -80,3 +88,18 @@ def test_chargement_idempotent_et_atomique():
         finally:
             for table in ("raw.dvf", "raw.chargements"):
                 connexion.execute(f"delete from {table} where fichier_source = %s", (nom,))
+
+
+def test_voisins_n_utilisent_pas_le_prix_de_la_vente_elle_meme():
+    ventes = ventes_fictives().iloc[:60].copy()
+    ventes["longitude"] = 1.4 + np.arange(60) * 1e-4   # 60 ventes alignées
+    ventes["latitude"] = 43.6
+    ventes["type_logement"] = "Appartement"
+    ventes["prix_m2"] = 3000.0
+    ventes.loc[ventes.index[0], "prix_m2"] = 1_000_000.0   # une valeur extrême
+    estimateur = train.Estimateur(("voisins",))
+    estimateur._ajuster_voisins(ventes)
+    voisins = estimateur._voisins(ventes, soi=True)
+    # La vente extrême ne voit que des voisines à 3000 ; ses voisines proches, elles, la voient
+    assert voisins["voisins_mediane"].iloc[0] == 3000.0
+    assert voisins["voisins_mediane"].notna().all()

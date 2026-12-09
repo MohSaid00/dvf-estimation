@@ -1,0 +1,34 @@
+version: 2
+models:
+  - name: int_mutations
+    columns:
+      - name: id_mutation
+        data_tests: [unique, not_null]
+  - name: fct_ventes
+    columns:
+      - name: id_mutation
+        data_tests: [unique, not_null]
+      - name: prix_m2
+        data_tests: [not_null]
+      - name: type_logement
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [Maison, Appartement]
+
+unit_tests:
+  - name: valeur_comptee_une_seule_fois
+    description: Une dépendance ou une ligne répétée ne change ni le prix ni la surface.
+    model: int_mutations
+    given:
+      - input: ref('stg_dvf')
+        rows:
+          - {id_mutation: a, nature_mutation: Vente, valeur_fonciere: 200000, type_local: Appartement, surface_bati: 50, pieces: 2, code_commune: "31901"}
+          - {id_mutation: a, nature_mutation: Vente, valeur_fonciere: 200000, type_local: Appartement, surface_bati: 50, pieces: 2, code_commune: "31901", nature_culture: jardins}
+          - {id_mutation: a, nature_mutation: Vente, valeur_fonciere: 200000, type_local: Dépendance, code_commune: "31901"}
+          - {id_mutation: b, nature_mutation: Vente, valeur_fonciere: 300000, type_local: Appartement, surface_bati: 40, pieces: 2, code_commune: "31901"}
+          - {id_mutation: b, nature_mutation: Vente, valeur_fonciere: 300000, type_local: Appartement, surface_bati: 45, pieces: 2, code_commune: "31901"}
+    expect:
+      rows:
+        - {id_mutation: a, valeur_fonciere: 200000, nb_logements: 1, surface_bati: 50, motif_exclusion: null}
+        - {id_mutation: b, valeur_fonciere: 300000, nb_logements: 2, surface_bati: 45, motif_exclusion: plusieurs logements}
