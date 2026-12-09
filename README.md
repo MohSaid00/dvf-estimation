@@ -22,10 +22,10 @@ chaque vente écartée l'est.
 
 | Sur 120 593 ventes | Nombre |
 |---|---|
-| Conservées (un logement, un prix, une surface) | 75 595 |
+| Conservées (un logement, un prix, une surface) | 75 594 |
 | Aucun logement (terrains, locaux) | 25 145 |
 | Pas une vente simple (vente sur plan, etc.) | 14 641 |
-| Plusieurs logements pour un seul prix | 2 880 |
+| Plusieurs logements pour un seul prix | 2 881 |
 | Autres motifs (local professionnel, prix aberrant, valeur absente…) | 2 332 |
 
 ## Résultats
@@ -36,7 +36,10 @@ Apprentissage sur 2022-2024, évaluation sur **2025** (environ 19 000 ventes jam
 |---|---|---|---|
 | Médiane par commune et type de bien (baseline) | 17,3 % | 55,6 % | 698 €/m² |
 | Gradient boosting, colonnes de base | 12,8 % | 68,8 % | 519 €/m² |
-| + code postal, lots, annexes, prix des ventes voisines | **12,1 %** | **70,3 %** | **499 €/m²** |
+| + code postal, lots, annexes, prix des ventes voisines | **12,1 %** | **70,6 %** | **498 €/m²** |
+
+Ces chiffres sont reproduits à chaque lancement du workflow GitHub « Pipeline sur données réelles »
+(à 0,1 point près d'une machine à l'autre : petites différences numériques).
 
 Chaque famille de colonnes a été ajoutée seule (`python -m pipeline.experiences`) :
 
@@ -46,7 +49,7 @@ Chaque famille de colonnes a été ajoutée seule (`python -m pipeline.experienc
 | lots (nombre, surface Carrez) | 12,72 % |
 | annexes (nombre de dépendances) | 12,68 % |
 | prix médian des 20 ventes voisines | 12,32 % |
-| toutes | 12,13 % |
+| toutes | 12,1 % |
 
 Le gain par rapport à la base est modeste : DVF ne contient ni l'état du bien, ni l'étage,
 ni le diagnostic énergétique. Six réglages du modèle ont été comparés sur 2024
@@ -82,6 +85,8 @@ POST /estimation
  "pieces": 3, "longitude": 1.4437, "latitude": 43.6045}
 ```
 
+![Exemple d'estimation](docs/exemple.jpg)
+
 Réponse (centre de Toulouse) : `prix_m2` 3 515, `prix_estime` 211 000 €. Sans position, le bien
 est placé au centre des ventes de la commune et la réponse l'indique. Une position à plus de
 30 km de la commune est refusée.
@@ -108,5 +113,5 @@ est placé au centre des ventes de la commune et la réponse l'indique. Une posi
 - L'Alsace-Moselle et Mayotte ne sont pas couvertes par DVF.
 - Deux logements identiques sans numéro de lot dans une même vente sont fusionnés.
 - Les seuils d'aberration (`dbt/dbt_project.yml`) s'appliquent aussi à l'année de test.
-- Le dossier `infra/` (Terraform : bucket S3, droits, base RDS, alerte de budget) est écrit
-  mais **pas encore appliqué** sur un compte AWS.
+- Le dossier `infra/` (Terraform : bucket S3, droits, base RDS, alerte de budget) est écrit et
+  validé en CI (`terraform validate`), mais **pas encore appliqué** sur un compte AWS.
